@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tempo • Offline Chess</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath fill='%2372e1bf' d='M7 35h28l-2-5H10zM9 28c1-6 10-7 11-15l-9 7-7-3L15 5l-1-4c14 1 22 10 20 27h-5c1-10-2-15-5-18 3 6 3 12-1 18z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+<script defer src="js/chess-rules.js"></script>
+<script defer src="js/opening-book.js"></script>
+<script defer src="js/openings.js"></script>
+<script defer src="js/engine-adapter.js"></script>
+<script defer src="js/ui.js"></script>
+<script defer src="js/coach.js"></script>
+<script defer src="js/review.js"></script>
+<script defer src="js/app.js"></script>
+</head>
+<body>
+<header><div class="wrap">
+<h1><svg viewBox="0 0 40 40" fill="currentColor"><path d="M7 35h28l-2-5H10zM9 28c1-6 10-7 11-15l-9 7-7-3L15 5l-1-4c14 1 22 10 20 27h-5c1-10-2-15-5-18 3 6 3 12-1 18z"/><path d="M14 11l5-3-2 4z" fill="var(--bg)"/></svg>Tempo</h1>
+<button id="openReview" data-icon="chart">Game Review</button>
+<span id="engine" role="status">Loading engine…</span>
+<button id="audio" title="Mute sound"></button><button id="theme" title="Switch appearance" data-icon="sun"></button>
+</div></header>
+<main class="wrap">
+<section id="arena" aria-label="Chess game">
+<div id="top" class="player"></div>
+<div id="field">
+<div id="meter" hidden><div></div><strong>0.0</strong></div>
+<div id="board" aria-label="Chessboard"></div>
+<svg id="arrows" viewBox="0 0 800 800"></svg>
+</div>
+<div id="bottom" class="player"></div>
+<div id="transport" hidden>
+<button id="first" aria-label="Start position">|‹</button><button id="back" aria-label="Previous move">‹</button>
+<button id="auto">▶ Auto-play</button>
+<button id="forward" aria-label="Next move">›</button><button id="last" aria-label="Final position">›|</button>
+<button id="rotate" data-icon="flip" title="Flip board"></button>
+</div>
+</section>
+<aside>
+<div id="setup">
+<button id="mode"><i data-icon="game"></i><b>Play vs AI</b><i data-icon="down"></i></button>
+<div id="difficulty"><label for="level"></label><span></span>
+<input id="level" type="range" min="1" max="10" value="5" aria-label="AI level"></div>
+</div>
+<details id="opening"><summary aria-live="polite"></summary><div></div></details>
+<nav><button data-tab="moves" class="active" data-icon="list">Moves</button><button data-tab="analysis" data-icon="chart">Analysis</button><button data-tab="settings" data-icon="settings">Settings</button></nav>
+<section id="moves" class="pane">
+<div id="empty"><svg viewBox="0 0 110 82" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round">
+<path d="M8 68h94M15 59h5q1-12 8-19a12 12 0 1 1 15 0q8 8 8 19h4v9H15zM23 42h25M20 59h31" fill="var(--card)"/>
+<path d="M48 68V57h5q1-17 11-26a15 15 0 1 1 18 0q10 10 11 26h5v11zM57 34h32M53 57h40" fill="var(--card)"/><path d="M10 16h9m-4.5-4.5v9M98 29h7m-3.5-3.5v7M41 6h3"/></svg>
+<b>No moves yet</b><span>Make a move to start the game</span></div>
+<div id="history"></div>
+</section>
+<section id="analysis" class="pane" hidden>
+<label>Live analysis<input type="checkbox" id="live"></label>
+<label>Show all arrows<input type="checkbox" id="multi"></label>
+<div id="quality"></div><div id="lines"></div>
+</section>
+<section id="settings" class="pane" hidden>
+<h3>Board theme</h3><div id="boards"><button data-board="blue">Slate Blue</button><button data-board="green">Classic Green</button><button data-board="wood">Warm Wood</button></div>
+<label>Sound effects<input type="checkbox" id="sound"></label>
+<button class="coachSettings" data-icon="bot">AI Coach settings</button>
+<button id="io" data-icon="file">Import / export FEN &amp; PGN</button>
+<p>F &nbsp; Flip · Z &nbsp; Undo · A &nbsp; Analysis · H &nbsp; Hint</p>
+</section>
+<footer><div><button id="undo" data-icon="undo">Undo</button><button id="redo" data-icon="redo">Redo</button><button id="flip" data-icon="flip">Flip</button><button id="hint" data-icon="hint">Hint</button></div>
+<button class="primary" id="new" data-icon="plus">New Game</button></footer>
+</aside>
+<aside id="reviewPanel" hidden>
+<div class="reviewHead"><b>Game Review</b><small id="progress"></small><button class="coachSettings" data-icon="settings" title="Coach settings"></button></div>
+<div id="coachCard">
+<div class="coachIntro"><i data-icon="bot"></i><div><strong id="verdict"></strong><small class="connection"></small></div></div>
+<div id="advice" aria-live="polite"></div>
+<div class="actions"><button id="bestLine">Show Best Line</button><button id="retry">Retry Move</button><button id="explain">Explain Move</button></div>
+<button id="returnLine" hidden>↩ Return to game line</button>
+</div>
+<div id="plot"><div><b>Evaluation</b><small id="ply"></small></div>
+<svg id="graph" viewBox="0 0 400 82" preserveAspectRatio="none" role="slider" tabindex="0" aria-label="Game evaluation by move" aria-valuemin="0"></svg></div>
+<nav id="reviewNav"><button data-review="table">Moves</button><button data-review="stats">Accuracy</button><button data-review="variations">Lines</button><button data-review="importer">Import</button></nav>
+<section id="table" class="reviewPane"></section>
+<section id="stats" class="reviewPane" hidden></section>
+<section id="variations" class="reviewPane" hidden><label>Show all arrows<input type="checkbox" id="showThree"></label></section>
+<section id="importer" class="reviewPane" hidden>
+<label for="notationInput">Paste PGN or FEN</label>
+<textarea rows="4" id="notationInput" spellcheck="false"></textarea>
+<small id="importError" role="status"></small>
+<button class="primary" id="runReview">Load &amp; Review</button>
+</section>
+</aside>
+</main>
+<dialog id="dialog"></dialog><dialog id="coachDrawer">
+<form method="dialog">
+<h2>AI Coach</h2>
+<small class="connection"></small>
+<label>Enable Gemini<input type="checkbox" id="enabled"></label>
+<label for="key">Gemini API key</label>
+<input type="password" id="key" autocomplete="off" placeholder="Paste your key">
+<p>For personal use only. This browser stores the key in local storage, where scripts on this origin can read it. Avoid shared devices.</p>
+<p>Explain Move sends the selected positions and engine lines to Google. Responses are cached locally. API charges may apply.</p>
+<div class="row"><button value="cancel">Cancel</button><button id="saveCoach" value="save">Save settings</button></div>
+</form></dialog><div id="toast" role="status" hidden></div>
+</body>
+</html>
+<!-- README: Keep stockfish-19-lite-single.js and stockfish-19-lite-single.wasm together in ./engine/.
+Run python -m http.server from this folder and open http://localhost:8000/ for local WASM.
+Opening index.html directly uses the built-in engine. -->

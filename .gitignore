@@ -1,0 +1,7 @@
+/Tempo-Offline.zip
+/replay31/
+.env
+.env.*
+__pycache__/
+Thumbs.db
+.DS_Store
