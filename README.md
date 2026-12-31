@@ -46,11 +46,14 @@ The rules use chess.js 1.4.0 (BSD-2-Clause, see js/LICENSE), wrapped locally for
 
 Choose **Game Review** in the header to analyze your current game, including its redo history. Choose **Import** to paste another PGN or FEN. The review is temporary. **Back to Play** restores your saved game. Use the graph, move list, left/right keys, or playback controls to navigate. **Show Best Line** plays the engine continuation from before the selected move. **Retry Move** lets you try an alternative. **Return to game line** restores the main line.
 
+Choose **Export** in Game Review to copy or download the full current line as annotated PGN or plain PGN. Annotated PGN includes available grades, opening names, White’s evaluations, best lines and local explanations. Wait for review to finish for all annotations. FEN saves only the selected position. Outside review, **Import / export FEN & PGN** exports moves through the current position.
+
 The review pass uses three local engine lines per position with a depth limit of 10 and a 260 ms time limit. The interactive Lines tab can search deeper, so its evaluation may differ. Scores use White’s perspective. A positive value favors White. The chart compresses large advantages and plots forced mate at the edge.
 
-- Best matches the top move or loses at most 10 centipawns. Good loses less than 60, Inaccuracy less than 120, Mistake less than 200, and Blunder at least 200.
+- Book moves take priority and count as zero loss. For other moves the classifier scores from the mover’s perspective. Best loses up to 10 centipawns, Excellent up to 30, Good under 60, Inaccuracy under 120 and Mistake under 200. Larger losses normally count as Blunders.
+- A Miss gives back at least 120 centipawns after an opponent’s Mistake or Blunder gained you at least 120, while leaving you within 40 centipawns of your earlier position or better. Losing a forced mate with at least a 150-centipawn advantage remaining also counts as a Miss. Allowing a new forced mate is a Blunder. Thresholds live in `js/analysis.js`.
 - Great marks a top choice with a clear advantage and a sharp drop to the runner-up. Brilliant estimates a sound material offer to a cheaper attacker. These are heuristics.
-- Estimated accuracy is 100 × exp(−5 × mean win probability loss) per side. Win probability is estimated from centipawns using a logistic curve. Matching the engine's choice counts as zero loss. No score is shown for a side that has yet to move.
+- Estimated accuracy is 100 × exp(−5 × mean win probability loss) per side. Win probability is estimated from centipawns using a logistic curve. Matching the engine's choice counts as zero loss for ordinary centipawn scores. No score is shown for a side that has yet to move.
 
 ## Optional Gemini coach
 
@@ -61,9 +64,9 @@ The coach uses legal board changes to explain development, defenses, attacks, ca
 
 ## Opening detection
 
-Expand the opening above the tabs in play or below the Game Review heading to see White and Black separately. The first missing move is shown in chess notation. A later known position returns the game to book. A departure describes the coverage of the local database and says nothing about move quality.
+Expand the opening above the tabs in play or below the Game Review heading to see White and Black separately. The first missing move is shown in chess notation. A later known position returns the game to book through ply 36. A departure describes the coverage of the local database and says nothing about move quality.
 
-The offline book uses 3,865 lines from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0). The build script plays every line with the bundled chess.js. At startup, js/openings.js indexes the compiled prefixes by parent and coordinate move, and by chess.js position hash. The hash accounts for pieces, turn, castling and en passant, ignoring move counters. Exact named lines take priority. A transposition prefers a named entry and then the shortest route. Unnamed prefixes stay in book.
+The offline book uses 3,865 lines from [lichess-org/chess-openings](https://github.com/lichess-org/chess-openings) (CC0). The build script plays every line with the bundled chess.js. At startup, js/openings.js indexes the compiled prefixes by parent and coordinate move, and by normalized FEN. The first four FEN fields capture pieces, turn, castling and en passant, ignoring move counters. Exact named lines take priority. A transposition prefers a named entry and then the shortest route. Unnamed prefixes stay in book.
 
 The shared label comes from ECO. Side labels are estimates because the source describes whole positions. Each side keeps its last distinct choice on the matched line. A new name normally belongs to the player introducing it. Defense families and accepted or declined gambits are credited to Black, with additional labels for open and closed games and the Open Sicilian. A transposition can revise both labels. An unknown choice stays null.
 
@@ -73,6 +76,6 @@ Read `window.tempoOpening` or listen on window for `tempo:opening` and read `eve
 - `shared`, `w` and `b` each contain `code`, `family`, `variation` and `side` (both, w or b) when known.
 - `departurePly` and `departure` (ply, side, san and lan) identify the first move of the current excursion from book. They are null in book and for unsupported games.
 
-For engine use, call `new OpeningDetector(startFen, variant).at(log, ply)`, keeping one detector per game. Each move record needs lan, san, color and the post-move chess.js hash. Use fresh records when replacing a continuation. Synchronous lookups run on the game thread independently of engine workers. An appended move or cached jump averages O(1). Visiting an uncached continuation costs O(number of new plies). Each visited ply uses one cached frame.
+For engine use, call `new OpeningDetector(startFen, variant).at(log, ply)`, keeping one detector per game. Each move record needs lan, san, color and the post-move FEN in `after`. Use fresh records when replacing a continuation. Synchronous lookups run on the game thread independently of engine workers. An appended move or cached jump averages O(1). Visiting an uncached continuation costs O(number of new plies). Each visited ply uses one cached frame.
 
-Run `node --test tests/openings.test.cjs` from this folder. Rebuild the index with `node tools/build-openings.cjs` after updating the TSV files in tools/openings or changing the chess.js hashing implementation.
+Run `node --test` from this folder. Rebuild the index with `node tools/build-openings.cjs` after updating the TSV files in tools/openings or changing the FEN normalization.

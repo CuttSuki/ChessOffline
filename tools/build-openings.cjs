@@ -2,7 +2,8 @@
 const fs = require('node:fs');
 const Chess = Function(fs.readFileSync('js/chess-rules.js','utf8')+';return Chess')();
 const board = new Chess();
-const rows = [[-1, '', board.hash(), 0]], labels = [null];
+const {normalizeFen} = require('../js/analysis.js');
+const rows = [[-1, '', normalizeFen(board.fen()), 0]], labels = [null];
 const edges = new Map();
 for (const volume of 'abcde') {
   const data = fs.readFileSync('tools/openings/'+volume+'.tsv','utf8');
@@ -14,7 +15,7 @@ for (const volume of 'abcde') {
       const key = node + '/' + move.lan;
       if (!edges.has(key)) {
         edges.set(key, rows.length);
-        rows.push([node, move.lan, board.hash(), 0]);
+        rows.push([node, move.lan, normalizeFen(move.after), 0]);
       }
       node = edges.get(key);
     }

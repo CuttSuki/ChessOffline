@@ -15,7 +15,12 @@ function restore(){
     const data=JSON.parse(localStorage.getItem('tempo.v1'));
     if(!data)return;
     const g=new Chess(data.start);
-    for(const m of data.log.slice(0,data.index))g.move(m.lan);
+    for(const m of data.log){
+      const step=g.move(m.lan);
+      m.after=step.after;
+      if(m.grade && !m.classification)m.classification=m.grade.toLowerCase();
+    }
+    for(let i=data.log.length;i>data.index;i--)g.undo();
     game=g;
     ({start,log,index,flipped,headers,paused}=data);
     Object.assign(prefs,data.prefs);
@@ -67,7 +72,7 @@ function players(){
 }
 function badge(m){
   if(!m?.grade)return '';
-  return `<mark class="${m.loss>=200?'bad':m.loss>=60?'warn':''}" title="${m.loss} cp loss">${m.grade}</mark>`;
+  return `<mark class="${m.classification==='blunder'?'bad':m.loss>=analysisConfig.INACCURACY_CP?'warn':''}" title="${m.loss} cp loss">${m.grade}</mark>`;
 }
 function scrollLog(){
   const cur=$('#history .current'),pane=$('#moves');
@@ -91,10 +96,19 @@ function historyView(){
   $('#undo').disabled=!index||(prefs.mode==='ai'&&index===1&&log[0].color!==prefs.side&&!paused);
   $('#redo').disabled=index>=log.length;
 }
-function record(m){return {from:m.from,to:m.to,lan:m.lan,san:m.san,color:m.color,captured:m.captured,hash:game.hash()}}
+function record(m){return {after:m.after,from:m.from,to:m.to,lan:m.lan,san:m.san,color:m.color,captured:m.captured,hash:game.hash()}}
+const liveScores=new WeakMap();
 function grade(m,before,after){
   if(!before||!after)return;
-  Object.assign(m,classify(m,[before],after));
+  const first=log.indexOf(m);
+  if(first<0)return;
+  liveScores.set(m,{choices:[before],reply:after});
+  // A queued score can arrive after the next live search. Refresh its dependents.
+  for(let i=first;i<log.length;i++){
+    const move=log[i],scores=liveScores.get(move);
+    if(!scores)break;
+    Object.assign(move,analyzeMove({move,...scores,opening:detector.at(log,i+1),previous:log[i-1]}));
+  }
 }
 // Short independent searches fill gaps when play outruns the live panel.
 let reviewer,reviewQueue=Promise.resolve(),outstanding;
@@ -108,10 +122,10 @@ function reviewPosition(fen){
 function queueGrade(item){
   reviewQueue=reviewQueue.then(async()=>{
     const {m,before,after,prev,terminal}=item;
-    if(m.grade||!log.includes(m))return;
+    if(m.bestEval!=null||!log.includes(m))return;
     const baseline=prev||await reviewPosition(before);
     const reply=terminal||await reviewPosition(after);
-    if(!m.grade&&log.includes(m)){
+    if(m.bestEval==null&&log.includes(m)){
       grade(m,baseline,reply);
       historyView();save();
     }
@@ -125,7 +139,7 @@ function play(lan,dragged=false){
   log.push(record(m));index++;
   paused=false;
   refresh(dragged?null:m,prev);
-  if(prefs.live&&!log[index-1].grade){
+  if(prefs.live&&log[index-1].bestEval==null){
     outstanding={m:log[index-1],prev,before:m.before,after:m.after,terminal:result?lines[0]:null};
     if(!prev){queueGrade(outstanding);outstanding=null}
   }
@@ -195,12 +209,18 @@ function analysisView(){
   }).join('');
 }
 let openingLog,detector;
+function applyOpening(move,state){
+  Object.assign(move,openingInfo(state));
+  if(state.inBook)Object.assign(move,{classification:'book',grade:'Book',loss:0,drop:0});
+}
 function updateOpening(){
   if(openingLog!==log){
     openingLog=log;
-    detector=new OpeningDetector(start,headers.Variant);
+    detector=reviewState?.detector??new OpeningDetector(start,headers.Variant);
+    if(!reviewState)for(let ply=1;ply<=log.length;ply++)applyOpening(log[ply-1],detector.at(log,ply));
   }
   const state=detector.at(log,index);
+  if(index && !reviewState)applyOpening(log[index-1],state);
   if(window.tempoOpening===state)return;
   const panel=$('#opening'),anchor=$(reviewState?'#coachCard':'main>aside nav');
   if(panel.nextElementSibling!==anchor)anchor.before(panel);
@@ -217,7 +237,7 @@ function updateOpening(){
 }
 function refresh(move,prev){
   if(outstanding){
-    if(!outstanding.m.grade)queueGrade(outstanding);
+    if(outstanding.m.bestEval==null)queueGrade(outstanding);
     outstanding=null;
   }
   engine.stop();clearTimeout(pending);clearTimeout(paint);
@@ -262,7 +282,7 @@ function analyze(prev){
       drawScheduled=true;
       paint=setTimeout(()=>{drawScheduled=false;analysisView()},90);
     }
-    if(prev&&lines[0]?.depth>=(engine.sf?8:2)&&!log[index-1].grade){
+    if(prev&&lines[0]?.depth>=(engine.sf?8:2)&&log[index-1].bestEval==null){
       grade(log[index-1],prev,lines[0]);historyView();save();
     }
     if(aiTurn()&&lines[0]?.depth>=9){
@@ -320,22 +340,34 @@ function newGame(){
     };
   });
 }
-function exportPgn(){
-  const g=new Chess(start);
-  for(const [k,v] of Object.entries(headers))if(v!=null&&!['FEN','SetUp'].includes(k))g.setHeader(k,v);
-  for(const m of log.slice(0,index))g.move(m.lan);
-  g.setHeader('Result',game.isCheckmate()?(game.turn()==='w'?'0-1':'1-0'):result?'1/2-1/2':headers.Result&&index===log.length?headers.Result:'*');
-  return g.pgn();
-}
 function notation(){
-  modal('Game notation',`
-    <label>Format<select id="format"><option>FEN</option><option>PGN</option></select></label>
+  const review=reviewState;
+  if(review)stopPlayback();
+  modal(review?'Export analysis':'Game notation',`
+    <label>Format<select id="format"><option>FEN</option><option>PGN</option><option value="analysis">Annotated PGN</option></select></label>
     <textarea id="text" rows="7" spellcheck="false" aria-label="Game notation"></textarea>
     <div class="row"><button id="copy">Copy</button><button id="download">Download</button></div>
-    <p>Paste a position or game above to open it in analysis mode.</p>
-    <p id="error" role="alert"></p><button class="primary" id="load">Import</button>`,()=>{
+    <p id="formatNote"></p>
+    ${review?'':'<p>Paste a position or game above to open it in analysis mode.</p><p id="error" role="alert"></p><button class="primary" id="load">Import</button>'}`,()=>{
     const fmt=$('#format'),field=$('#text');
-    fmt.onchange=()=>{field.value=fmt.value==='FEN'?game.fen():exportPgn();$('#error').textContent=''};
+    field.readOnly=!!review;
+    if(review)fmt.value='analysis';
+    fmt.onchange=()=>{
+      const annotated=fmt.value==='analysis';
+      const moves=review?log:log.slice(0,index);
+      field.value=fmt.value==='FEN'?game.fen():gamePgn({start,moves,headers,annotated,
+        feedback:review?.feedback,keepResult:!review?.parent && moves.length===log.length});
+      $('#copy').textContent='Copy';
+      if(!review)$('#error').textContent='';
+      let note=review?'Full current line.':'Moves through the current position.';
+      if(fmt.value==='FEN')note='Current position only. FEN cannot store analysis.';
+      else if(annotated){
+        note+=' Includes available analysis from White’s perspective.';
+        if(review && review.scores.length<review.fens.length)
+          note+=' Review in progress. The preview will refresh when complete.';
+      }
+      $('#formatNote').textContent=note;
+    };
     fmt.onchange();
     $('#copy').onclick=async()=>{
       field.select();
@@ -344,10 +376,11 @@ function notation(){
     };
     $('#download').onclick=()=>{
       const a=document.createElement('a');
-      a.download='tempo.'+fmt.value.toLowerCase();
+      a.download=fmt.value==='analysis'?'tempo-analysis.pgn':'tempo.'+fmt.value.toLowerCase();
       a.href=URL.createObjectURL(new Blob([field.value],{type:'text/plain'}));
       a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
     };
+    if(review)return;
     $('#load').onclick=()=>{
       try{
         const text=field.value.trim(),g=new Chess();
@@ -377,7 +410,7 @@ $('#multi').onchange=()=>{prefs.multi=!prefs.multi;analysisView();save()};
 $('#audio').onclick=$('#sound').onchange=()=>{prefs.sound=!prefs.sound;settings();save()};
 $('#theme').onclick=()=>{prefs.light=!prefs.light;settings();save()};
 $('#flip').onclick=flip;$('#undo').onclick=undo;$('#redo').onclick=redo;
-$('#hint').onclick=hint;$('#io').onclick=notation;
+$('#hint').onclick=hint;$('#io').onclick=$('#exportReview').onclick=notation;
 $('#history').onclick=e=>{
   const b=e.target.closest('[data-index]');
   if(b)jump(Number(b.dataset.index),true);
@@ -394,7 +427,7 @@ $('#lines').onclick=e=>{
     const m=game.move(lan);
     log.length=index;log.push(record(m));index++;
     updateOpening();
-    queueGrade({m:log[index-1],before:m.before,after:m.after,terminal:outcome()?{cp:game.isCheckmate()?-10000:0}:null});
+    queueGrade({m:log[index-1],before:m.before,after:m.after,terminal:outcome()?{cp:game.isCheckmate()?-10000:0,mate:game.isCheckmate()?0:null}:null});
   }
   refresh();
 };

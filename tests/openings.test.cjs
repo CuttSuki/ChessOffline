@@ -1,14 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const scripts = ['chess-rules','opening-book','openings'].map(file =>
+const scripts = ['chess-rules','analysis','opening-book','openings'].map(file =>
   fs.readFileSync(__dirname+'/../js/'+file+'.js','utf8'));
 const {Chess,OpeningDetector} = Function(scripts.join('\n')+';return {Chess,OpeningDetector}')();
 function moves(line){
   const game=new Chess();
   return line.split(' ').map(san=>{
     const m=game.move(san);
-    return {lan:m.lan,san:m.san,color:m.color,hash:game.hash()};
+    return {lan:m.lan,san:m.san,color:m.color,after:m.after};
   });
 }
 
@@ -74,4 +74,24 @@ test('empty games, variants and custom positions',()=>{
   const s=new OpeningDetector(g.fen()).at([]);
   assert.equal(s.status,'custom');
   assert.equal(s.departure,null);
+});
+
+test('transposed book positions override even blunder-sized losses',()=>{
+  const {analyzeMove,normalizeFen,analysisConfig}=require('../js/analysis.js');
+  const log=moves('d4 e6 c4 d5'), move=log.at(-1);
+  assert.equal(normalizeFen(move.after),normalizeFen(moves('d4 d5 c4 e6').at(-1).after));
+  const opening=new OpeningDetector().at(log);
+  const m=analyzeMove({move,opening,choices:[{cp:50}],reply:{cp:390}});
+  assert.equal(m.classification,'book');
+  assert.equal(m.isBook,true);
+  assert.equal(m.openingName,"Queen's Gambit Declined");
+  assert.equal(m.eco,opening.shared.code);
+  assert.equal(m.evalDrop,440);
+  assert.equal(m.drop,0);
+  const key=normalizeFen(move.after);
+  assert.equal(OpeningDetector.lookup(key+' 82 99',4).code,m.eco);
+  for(const changed of [key.replace(' w ',' b '),key.replace('KQkq','-'),key.replace(/-$/,'d6')]){
+    assert.equal(OpeningDetector.lookup(changed,4),undefined);
+  }
+  assert.equal(OpeningDetector.lookup(key,analysisConfig.MAX_BOOK_PLY+1),undefined);
 });

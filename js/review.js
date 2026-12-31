@@ -117,7 +117,7 @@ const chessReasons=(()=>{
     const played=inspect(new Chess(before),m.lan);
     const altBoard=new Chess(before);
     let alternative=top.pv[0]&&top.pv[0]!==m.lan?inspect(altBoard,top.pv[0]):'';
-    const problem=['Inaccuracy','Mistake','Blunder'].includes(m.grade);
+    const problem=['Inaccuracy','Mistake','Miss','Blunder'].includes(m.grade);
     const consequenceText=problem?consequence(before,after,m,reply.pv):'';
     if(problem&&alternative&&reply.pv[0]&&reply.mate===1){
       const answer=new Chess(after).move(reply.pv[0]);
@@ -143,23 +143,13 @@ const chessReasons=(()=>{
 })();
 let reviewState=null, batchEngine, playback;
 const grades={
+  Book:['▤','#917041'],
   Brilliant:['!!','#128d8b'],Great:['!','#397fba'],Best:['★','#518a39'],
-  Good:['✓','#657c51'],Inaccuracy:['?!','#aa7818'],Mistake:['?','#c86225'],Blunder:['??','#cc424a']
+  Excellent:['✓','#478554'],Good:['✓','#657c51'],Inaccuracy:['?!','#aa7818'],Mistake:['?','#c86225'],Miss:['×','#b65631'],Blunder:['??','#cc424a']
 };
 function medal(name){
   const [symbol,color]=grades[name];
   return '<span class="medal" title="'+name+'" style="--grade:'+color+'">'+symbol+'</span>';
-}
-const probability=cp=>1/(1+Math.exp(-.003682*cp));
-function classify(m,choices,after,sacrifice=false){
-  const [top,next]=choices;
-  const best=m.lan===top.pv[0];
-  const loss=best?0:Math.max(0,top.cp+after.cp);
-  const drop=best?0:Math.max(0,probability(top.cp)-probability(-after.cp));
-  let grade=loss<=10?'Best':loss<60?'Good':loss<120?'Inaccuracy':loss<200?'Mistake':'Blunder';
-  if(best&&next&&top.cp>=140&&next.cp<60&&top.cp-next.cp>=180)grade='Great';
-  if(best&&sacrifice&&-after.cp>=100&&top.cp+after.cp<=45)grade='Brilliant';
-  return {loss,drop,grade};
 }
 function sanLine(fen,pv){
   const g=new Chess(fen),out=[];
@@ -179,13 +169,15 @@ function evaluateMove(r,i){
   const value={p:1,n:3,b:3,r:5,q:9,k:0};
   const offered=new Chess(after).moves({verbose:true}).some(c=>c.to===m.to&&c.captured&&
     value[c.captured]-(value[m.captured]||0)>=3&&value[c.piece]<value[c.captured]);
-  Object.assign(m,classify(m,choices,reply,offered));
+  Object.assign(m,analyzeMove({move:m,choices,reply,sacrifice:offered,
+    opening:r.detector.at(r.moves,i),previous:r.moves[i-2]}));
   const bestLine=sanLine(before,top.pv),replyLine=sanLine(after,reply.pv);
   const from=scoreText(top,m.color),to=scoreText(reply,m.color==='w'?'b':'w');
   const bestMove=bestLine[0];
   const {local,...boardFacts}=chessReasons(before,after,m,top,reply);
   r.feedback[i]={previousFen:before,currentFen:after,san:m.san,uci:m.lan,
     movingSide:m.color==='w'?'White':'Black',classification:m.grade,
+    openingName:m.openingName,eco:m.eco,isBook:m.isBook,
     before:from,after:to,bestMove,bestLine,replyLine,
     boardFacts,local};
 }
@@ -231,7 +223,7 @@ function loadReview(saved,fen,sequence,at,parent=null,source=parent,tags=headers
   }
   stopPlayback();batchEngine?.stop();
   headers=tags;
-  const r=reviewState={saved,moves,fens,ends,parent,scores:[],feedback:[]};
+  const r=reviewState={saved,moves,fens,ends,parent,detector:new OpeningDetector(fen,tags.Variant),scores:[],feedback:[]};
   if(source){
     const n=source.fens.findIndex((s,i)=>s!==fens[i]);
     const common=n===-1?source.fens.length:n;
@@ -252,6 +244,7 @@ function runPass(r){
     if(reviewState!==r)return;
     r.scores.push(rows);
     if(i)evaluateMove(r,i);
+    if(i===r.moves.length && dialog.open && $('#format')?.value==='analysis')$('#format').onchange();
     if(i===index&&!lines.length)analysisView();
     renderReview(false);
     setTimeout(()=>runPass(r),0);
